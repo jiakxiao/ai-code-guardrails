@@ -1,0 +1,54 @@
+{
+  "$comment": "阶段定义。PR 上必须且只能挂一个 stage:* 标签，标签决定当前该验证哪些条件。要加阶段，直接在这里加一条，同时更新 .github/workflows/project-sync.yml 里的看板映射。",
+  "stages": [
+    {
+      "id": "spec",
+      "label": "stage:spec",
+      "name": "规格",
+      "requires": [],
+      "note": "只写需求和验收标准，还没有代码。这个阶段不跑代码检查，但清单要能看出每条怎么验证。"
+    },
+    {
+      "id": "design",
+      "label": "stage:design",
+      "name": "设计",
+      "requires": [],
+      "note": "方案、接口、数据变更、回滚方式。此阶段重点是人看方案，不是机器检查。"
+    },
+    {
+      "id": "dev",
+      "label": "stage:dev",
+      "name": "实现",
+      "requires": ["requirements-file", "tests-touched"],
+      "note": "有代码就必须有清单，且必须动测试。只改实现不加测试，视为没有证据。"
+    },
+    {
+      "id": "review",
+      "label": "stage:review",
+      "name": "评审",
+      "requires": ["requirements-file", "tests-touched", "docs-touched"],
+      "note": "进入评审说明实现完成，此时文档要同步，否则用户不知道多了什么能力。"
+    },
+    {
+      "id": "regress",
+      "label": "stage:regress",
+      "name": "回归",
+      "requires": ["requirements-file", "tests-touched", "human-approval"],
+      "note": "回归阶段必须有人工批准：机器只能证明测试绿了，证明不了业务上是对的。"
+    },
+    {
+      "id": "release",
+      "label": "stage:release",
+      "name": "发布",
+      "requires": ["requirements-file", "human-approval", "changelog-entry"],
+      "note": "发布前必须有变更日志，否则用户不知道这次升级改了什么。"
+    },
+    {
+      "id": "observe",
+      "label": "stage:observe",
+      "name": "观察",
+      "requires": ["human-approval"],
+      "note": "上线后观察错误率与反馈；有问题就回滚到上一个 tag。"
+    }
+  ]
+}

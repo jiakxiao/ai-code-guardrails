@@ -1,0 +1,52 @@
+name: Bug 修复
+description: 报一个 bug，并写清"修好了长什么样"
+title: "[FIX] "
+labels: ["stage:spec", "type:bug"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 修 bug 最容易出现的情况是"改了现象、没改原因"。所以这里强制要求写复现步骤和回归测试。
+
+  - type: textarea
+    id: steps
+    attributes:
+      label: 复现步骤
+      placeholder: |
+        1. 打开订单列表
+        2. 点导出
+        3. 下载的文件中文变成乱码
+    validations:
+      required: true
+
+  - type: textarea
+    id: expected
+    attributes:
+      label: 期望结果 vs 实际结果
+    validations:
+      required: true
+
+  - type: textarea
+    id: impact
+    attributes:
+      label: 影响范围
+      description: 谁受影响、影响多大、有没有临时绕过办法。
+    validations:
+      required: true
+
+  - type: textarea
+    id: cause
+    attributes:
+      label: 根因（如果已经知道）
+      description: 说不清根因就写"未知"，不要让 AI 直接瞎改。
+    validations:
+      required: false
+
+  - type: textarea
+    id: regression_test
+    attributes:
+      label: 修好后必须补的回归测试
+      description: 这个 bug 下次再出现时，哪条测试能立刻抓住它？
+      placeholder: 新增测试：导出 CSV 在 Windows Excel 打开后中文不乱码
+    validations:
+      required: true

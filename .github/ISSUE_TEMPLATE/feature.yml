@@ -1,0 +1,62 @@
+name: 新功能 / 改动需求
+description: 在动手写代码之前，把"要做成什么样"说清楚，AI 才有可核验的目标
+title: "[FEAT] "
+labels: ["stage:spec"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        > 这份表单会被用来生成 `guardrails/requirements/<任务>.json`。
+        > 验收标准写得越具体，AI 越难敷衍——"能导出"是废话，"点击后 3 秒内下载含表头的 CSV"才是验收标准。
+
+  - type: textarea
+    id: goal
+    attributes:
+      label: 要解决什么问题
+      description: 谁在什么场景下遇到什么麻烦，现在是怎么凑合解决的。
+      placeholder: 运营每次导出订单都要手动复制粘贴，一小时只能处理 200 单。
+    validations:
+      required: true
+
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: 验收标准（逐条，一行一条）
+      description: 每条都要能被"跑一遍看结果"验证，不要写"体验流畅"这种无法验证的话。
+      placeholder: |
+        1. 订单列表页出现"导出 CSV"按钮
+        2. 点击后 3 秒内下载 .csv，含表头，字段与列表一致
+        3. 空订单时只导出表头，并提示"暂无数据"
+        4. 原有"导出 Excel"入口与结果完全不变
+    validations:
+      required: true
+
+  - type: textarea
+    id: non_goals
+    attributes:
+      label: 明确不做（防止 AI 顺手改坏别的东西）
+      placeholder: |
+        - 不动导出 Excel 的实现
+        - 不加定时导出
+    validations:
+      required: true
+
+  - type: textarea
+    id: regression
+    attributes:
+      label: 旧功能回归点
+      description: 这次改动最容易连累哪些已有功能？列出需要复测的入口。
+    validations:
+      required: true
+
+  - type: dropdown
+    id: writer
+    attributes:
+      label: 谁来写代码
+      options:
+        - 豆包
+        - DeepSeek
+        - GitHub Copilot
+        - 我自己
+    validations:
+      required: true
