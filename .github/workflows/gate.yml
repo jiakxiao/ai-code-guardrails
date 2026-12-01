@@ -179,7 +179,7 @@ jobs:
     name: gate-checklist
     runs-on: ubuntu-latest
     needs: [inspect, deterministic]
-    if: always() && github.event_name == 'pull_request' && needs.inspect.outputs.has_req == 'true'
+    if: always() && github.event_name == 'pull_request'
     steps:
       - uses: actions/checkout@v4
         with:
@@ -194,7 +194,23 @@ jobs:
           git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed-files.txt || true
           echo "共 $(wc -l < changed-files.txt) 个文件"
 
+      - name: 纯文档改动可免清单
+        id: docs
+        run: |
+          set -eu
+          CODE=false
+          while IFS= read -r f; do
+            [ -z "$f" ] && continue
+            case "$f" in
+              docs/*|README*|CHANGELOG*|RELEASE_CHECKLIST*|LICENSE*|\.gitignore) ;;
+              *) CODE=true ;;
+            esac
+          done < changed-files.txt
+          echo "code=$CODE" >> "$GITHUB_OUTPUT"
+          if [ "$CODE" = "false" ]; then echo "纯文档改动，不需要需求清单"; fi
+
       - name: 逐条核验需求
+        if: steps.docs.outputs.code == 'true'
         env:
           PR_BODY: ${{ github.event.pull_request.body }}
           PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
@@ -209,7 +225,7 @@ jobs:
             --strict
 
       - name: 在 PR 里贴出核验报告
-        if: always()
+        if: always() && steps.docs.outputs.code == 'true'
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
