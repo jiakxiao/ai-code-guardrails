@@ -1,0 +1,33 @@
+# 自动請求 GitHub Copilot 做代码评审
+#
+# 前提（二选一即可）：
+#   A. 已开通 Copilot，并在仓库 Settings → Copilot → Code review 打开
+#   B. 在分支规则里把 "Copilot code review" 设为必需检查（更硬，不通过不能合并）
+#
+# 如果这里请求失败，PR 页面上仍然可以手动点 Reviewers → Copilot。
+
+name: Request Copilot Review
+
+on:
+  pull_request:
+    types: [opened, ready_for_review, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  request:
+    name: copilot-review-request
+    runs-on: ubuntu-latest
+    if: github.event.pull_request.draft == false
+    steps:
+      - name: 请求 Copilot 评审
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR: ${{ github.event.pull_request.number }}
+        run: |
+          gh api -X POST "repos/${GITHUB_REPOSITORY}/pulls/${PR}/requested_reviewers" \
+            -f 'reviewers[]=copilot-pull-request-reviewer[bot]' \
+            && echo "已请求 Copilot 评审" \
+            || echo "::warning::请求 Copilot 评审失败——通常是没开通 Copilot，或仓库未启用 Copilot code review。可在 PR 页面手动添加 Copilot 作为 reviewer。"

@@ -1,0 +1,107 @@
+version: 2
+
+# CodeRabbit 配置：把"按清单落实"变成合并前的硬性检查
+# 安装方式：GitHub Marketplace 安装 CodeRabbit App → 授权仓库即可读本文件。
+# 公开仓库免费；私有仓库需付费。若本文件某段报 schema 错误，删掉对应段即可。
+
+language: zh-CN
+
+reviews:
+  profile: chill
+  request_changes_workflow: true      # 发现问题就走 Request changes，而不是只留言
+  high_level_summary: true
+  poem: false
+  review_status: true
+  collapse_walkthrough: false
+  enable_prompt_for_ai_agents: true
+
+  auto_review:
+    enabled: true
+    drafts: false
+
+  path_filters:
+    - '!**/node_modules/**'
+    - '!**/dist/**'
+    - '!**/*.lock'
+    - '!**/package-lock.json'
+
+  path_instructions:
+    - path: '**/*.{js,jsx,ts,tsx,mjs,cjs,py,go,rs,java}'
+      instructions: |
+        - 判断这段改动是否真的实现了需求清单（guardrails/requirements/*.json）里的条目，而不是只加了壳子。
+        - 重点看：边界条件、空值、错误处理、并发、权限、失败路径；AI 生成的代码最常漏这些。
+        - 明确标出被这段改动影响到的原有函数/接口/导出，判断旧行为是否被改变。
+        - 如果看到 TODO、占位返回、被 .skip 的测试、空 catch、@ts-ignore，必须指出来。
+        - 不要给泛泛的夸奖，只给可验证的问题与证据。
+    - path: '**/*.{test,spec}.{js,jsx,ts,tsx}'
+      instructions: |
+        - 检查测试是否真的断言了需求，而不是只跑通不报错。
+        - 检查是否覆盖了失败路径与边界值。
+        - 检查测试是否被削弱（删断言、skip、放宽期望值）。
+    - path: 'guardrails/**'
+      instructions: |
+        - 这是门禁配置，任何削弱检查的改动（删除条目、把 fail 改成 warning、扩大豁免范围）都要明确警告。
+    - path: '.github/workflows/**'
+      instructions: |
+        - 检查是否有权限扩大、是否把必需检查改成 continue-on-error、是否绕过 gate-verdict。
+
+  pre_merge_checks:
+    override_requested_reviewers_only: true
+
+    title:
+      mode: warning
+      requirements: '标题格式：[FEAT|FIX|DOCS|CHORE] 一句话说明，例如 "[FEAT] 订单导出支持 CSV"'
+
+    description:
+      mode: warning
+
+    custom_checks:
+      - name: '需求清单逐条落实'
+        mode: error
+        instructions: |
+          PR 描述里必须有一行 REQ-FILE: guardrails/requirements/<文件>.json。
+          逐条核对清单中的每个 item：
+          - verify.type 为 command/test/file_contains/grep 的，必须有对应的测试或代码证据；
+          - verify.type 为 llm 的，必须有可读的实现，不能是占位；
+          - 任何条目没有证据就判定不通过。
+          只在 PR 评论里写"已完成"不算证据。
+
+      - name: '旧功能没有被改坏'
+        mode: error
+        instructions: |
+          找出本次改动触及的既有函数、接口、导出、CLI 参数、数据格式、数据库字段。
+          对每一项判断：调用方是否会观察到行为变化？
+          如果有行为变化但没有在 PR 描述里声明为"破坏性变更"，判定不通过。
+          如果删除了测试或降低了断言强度，判定不通过。
+
+      - name: '没有敷衍式完成'
+        mode: error
+        instructions: |
+          出现以下任一情况判定不通过：
+          - 新增 TODO/FIXME 当作完成；
+          - 函数体是空实现、返回 null/[] 占位、throw Not Implemented；
+          - 测试被 .skip/.todo/注释掉；
+          - 空 catch 吞错误、except: pass；
+          - 大段 @ts-ignore / eslint-disable 绕过检查；
+          - 需求清单里的条目在代码里找不到对应实现。
+
+      - name: '变更可回滚'
+        mode: warning
+        instructions: |
+          检查本次改动是否可以在不改代码的情况下回滚（开关、版本标签、向后兼容的数据格式）。
+          纯前端样式改动可以放宽。
+
+  tools:
+    semgrep:
+      enabled: true
+    actionlint:
+      enabled: true
+    ast-grep:
+      enabled: true
+    shellcheck:
+      enabled: true
+    markdownlint:
+      enabled: false
+
+chat:
+  auto_reply: true

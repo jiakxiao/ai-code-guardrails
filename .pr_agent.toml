@@ -1,0 +1,47 @@
+# Qodo Merge / PR-Agent 配置
+# 模型走 DeepSeek（OpenAI 兼容），key 由工作流里的 DEEPSEEK_API_KEY 提供。
+# 想换模型：把 model 改成 "gpt-4o" 之类，并在工作流里设置对应的 key 环境变量。
+
+[config]
+model = "deepseek/deepseek-chat"
+fallback_models = ["deepseek/deepseek-chat"]
+git_provider = "github"
+publish_output = true
+verbosity_level = 0
+response_language = "zh-CN"
+
+[pr_reviewer]
+require_score_review = true
+require_tests_review = true
+require_estimate_effort_to_review = true
+require_security_review = true
+require_ticket_analysis_review = true
+num_code_suggestions = 4
+inline_code_comments = true
+persistent_comment = true
+extra_instructions = """
+这是一个由大模型（豆包 / DeepSeek 等）生成的改动，作者可能不懂代码。
+你的任务是替他守住底线，重点判断：
+1. 是否真的实现了需求清单 guardrails/requirements/*.json 中的每一条，而不是只做了表面；
+2. 是否破坏了原有功能（对照被修改函数的既有行为）；
+3. 边界条件、空值、错误处理是否缺失；
+4. 测试是否真能证明需求被满足，有没有删测试/放宽断言/跳过测试；
+5. 有没有 TODO、空实现、占位返回、吞异常。
+请用中文，给出具体文件与行号。不要写鼓励性套话。
+"""
+
+[pr_description]
+publish_description_as_comment = false
+add_original_user_description = true
+
+[pr_code_suggestions]
+num_code_suggestions_per_chunk = 4
+commitable_code_suggestions = true
+focus_only_on_problems = true
+extra_instructions = """
+只提会真正影响正确性的问题，不要提风格偏好。
+每条建议要说清：改了什么行为、为什么现在的写法会出错、怎么验证。
+"""
+
+[pr_update_changelog]
+push_changelog_changes = false

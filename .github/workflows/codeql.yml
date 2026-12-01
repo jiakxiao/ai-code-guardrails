@@ -1,0 +1,31 @@
+# CodeQL 深度代码扫描（不阻塞 PR，每周定时跑）
+#
+# 为什么不放在 PR 门禁里：CodeQL 首跑要编译数据库，慢且偶尔因环境失败。
+# 用它做"周度体检"，PR 门禁用 Semgrep 做快速兜底，两者互补。
+
+name: CodeQL
+
+on:
+  schedule:
+    - cron: '0 2 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+jobs:
+  analyze:
+    name: codeql-analyze
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: github/codeql-action/init@v3
+        with:
+          languages: javascript-typescript
+          # 如果你用 Python/Java/Go，在这里加：python, java-kotlin, go
+
+      - uses: github/codeql-action/analyze@v3
+        with:
+          category: '/language:javascript-typescript'

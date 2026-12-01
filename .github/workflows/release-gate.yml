@@ -1,0 +1,39 @@
+# 发布前总门：Tag 推送 / 手动触发时，检查发布清单、版本号、变更日志
+#
+# 这一步故意不可跳过：发布是不可逆动作，宁可卡住，也不要发出一个"看起来好了"的版本。
+
+name: Release Gate
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: '要校验的版本号（例如 v1.2.0）'
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  release-gate:
+    name: release-gate
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '20'
+
+      - name: 校验发布条件
+        env:
+          TAG: ${{ inputs.tag || github.ref_name }}
+        run: node scripts/release-gate.mjs --checklist RELEASE_CHECKLIST.md --tag "$TAG"
+
+      - name: 提示下一步
+        if: success()
+        run: |
+          echo "::notice::发布门禁通过。现在可以创建 Release 并上传安装包，旧版本会永久保留。"

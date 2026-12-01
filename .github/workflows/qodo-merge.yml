@@ -1,0 +1,41 @@
+# Qodo Merge / PR-Agent：开源 PR 评审机器人（可选用 DeepSeek 作为评审模型）
+#
+# 和 gate-ai-review 的区别：
+#   gate-ai-review 是严格裁判，结论必须带文件行号证据；
+#   PR-Agent 更擅长"提出改进建议 / 生成描述 / 给评分"，作为补充视角。
+#
+# 需要：仓库 Secret 里有 AI_JUDGE_API_KEY（DeepSeek key）。
+# 若这个 Action 在你的仓库里跑不起来，可直接删除本文件，不影响其他门禁。
+
+name: Qodo Merge (PR-Agent)
+
+on:
+  pull_request:
+    types: [opened, reopened, ready_for_review]
+  issue_comment:
+    types: [created]
+
+permissions:
+  contents: read
+  pull-requests: write
+  issues: write
+
+jobs:
+  pr-agent:
+    name: qodo-pr-agent
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name == 'pull_request' ||
+      (github.event_name == 'issue_comment' && contains(github.event.comment.body, '/'))
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 运行 PR-Agent
+        continue-on-error: true
+        uses: The-PR-Agent/pr-agent@main
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          DEEPSEEK_API_KEY: ${{ secrets.AI_JUDGE_API_KEY }}
+          # 若改用 OpenAI，把上面两行换成：OPENAI_KEY: ${{ secrets.OPENAI_API_KEY }}

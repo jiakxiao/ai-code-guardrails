@@ -1,0 +1,344 @@
+# 质量门禁总流程
+#
+# 七道关卡，任一失败则 PR 变红：
+#   1. gate-policy-lock  考卷不能自己改（需求清单/工作流的改动必须人工批准）
+#   2. gate-deterministic 确定性能跑通的东西：装依赖、lint、构建、测试、密钥扫描、静态扫描
+#   3. gate-checklist     需求清单逐条核验，每条必须有机器证据
+#   4. gate-ai-review     独立模型逐条判定，必须引用文件与行号
+#   5. gate-stage         PR 所在阶段是否满足进入条件
+#   6. gate-verdict       汇总，作为唯一必需检查项
+#
+# 注意：第 3、4 层都要求"证据"。这是防止 AI 敷衍的核心——
+# 声称完成但没有测试/命令/文件证据，一律不算完成。
+
+name: Quality Gate
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled, edited]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+  checks: write
+  issues: write
+
+concurrency:
+  group: quality-gate-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: true
+
+env:
+  NODE_VERSION: '20'
+
+jobs:
+  # ---------------------------------------------------------------- 预检
+  inspect:
+    name: gate-inspect
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    outputs:
+      has_req: ${{ steps.detect.outputs.has_req }}
+      req_path: ${{ steps.detect.outputs.req_path }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 定位本次改动的需求清单
+        id: detect
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+        run: |
+          set -eu
+          REQ=$(printf '%s' "$PR_BODY" | sed -n 's/.*REQ-FILE:[[:space:]]*\([^[:space:]]*\).*/\1/p' | head -1 || true)
+          if [ -z "$REQ" ] && [ -f guardrails/requirements/current.json ]; then
+            REQ=guardrails/requirements/current.json
+          fi
+          if [ -z "$REQ" ]; then
+            CANDIDATES=$(ls guardrails/requirements/*.json 2>/dev/null | grep -v current.json || true)
+            COUNT=$(printf '%s\n' "$CANDIDATES" | grep -c . || true)
+            if [ "$COUNT" = "1" ]; then REQ=$(printf '%s\n' "$CANDIDATES" | head -1); fi
+          fi
+          if [ -n "$REQ" ] && [ -f "$REQ" ]; then
+            echo "has_req=true" >> "$GITHUB_OUTPUT"
+            echo "req_path=$REQ" >> "$GITHUB_OUTPUT"
+            echo "需求清单：$REQ"
+          else
+            echo "has_req=false" >> "$GITHUB_OUTPUT"
+            echo "req_path=" >> "$GITHUB_OUTPUT"
+            echo "::warning::没有找到需求清单文件"
+          fi
+
+  # -------------------------------------------------------- 考卷完整性
+  policy-lock:
+    name: gate-policy-lock
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: 受保护文件不得由 AI 自行修改
+        env:
+          BASE_REF: ${{ github.base_ref }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          set -eu
+          git fetch origin "$BASE_REF" --depth=50 >/dev/null 2>&1 || true
+          STATUS=$(git diff --name-status "origin/$BASE_REF...HEAD" || true)
+          echo "改动文件："
+          echo "$STATUS"
+
+          # 允许新增需求清单（新任务本来就要写），但禁止私自修改/删除已有清单、工作流与策略文件
+          PROTECTED=$(echo "$STATUS" | awk '$1 ~ /^(M|D|R)/ {print $2}' | grep -E '^(guardrails/|\.github/)' || true)
+          if [ -z "$PROTECTED" ]; then
+            echo "✅ 未触碰受保护文件"
+            exit 0
+          fi
+
+          case ",$PR_LABELS," in
+            *,policy-approved,*)
+              echo "✅ 改动受保护文件已获得 policy-approved 标签"
+              echo "$PROTECTED" ;;
+            *)
+              echo "::error::本次改动修改了需求清单/工作流/策略等受保护文件"
+              echo "$PROTECTED"
+              echo "::error::必须由维护者确认后添加 policy-approved 标签才能合并。否则等于让被判卷人自己改考卷。"
+              exit 1 ;;
+          esac
+
+  # ------------------------------------------------------------ 确定性层
+  deterministic:
+    name: gate-deterministic
+    runs-on: ubuntu-latest
+    if: github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        if: ${{ hashFiles('package.json') != '' }}
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 安装依赖 / Lint / 构建 / 单元测试
+        if: ${{ hashFiles('package.json') != '' }}
+        run: |
+          set -e
+          if [ -f package-lock.json ]; then npm ci --no-audit --no-fund
+          elif [ -f pnpm-lock.yaml ]; then corepack enable && pnpm install --frozen-lockfile
+          else npm install --no-audit --no-fund ; fi
+          npm run lint --if-present
+          npm run build --if-present
+          npm test --if-present
+
+      - uses: actions/setup-python@v5
+        if: ${{ hashFiles('requirements.txt', 'pyproject.toml', 'setup.py') != '' }}
+        with:
+          python-version: '3.11'
+
+      - name: Python 测试
+        if: ${{ hashFiles('requirements.txt', 'pyproject.toml', 'setup.py') != '' }}
+        run: |
+          set -e
+          python -m pip install --upgrade pip
+          if [ -f requirements.txt ]; then pip install -r requirements.txt; fi
+          if [ -f pyproject.toml ]; then pip install -e . ; fi
+          pip install pytest
+          pytest -q
+
+      - name: 密钥扫描
+        uses: gitleaks/gitleaks-action@v2
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        # 只扫描本次 PR 的提交，命中即失败
+
+      - name: 静态安全扫描（Semgrep）
+        run: |
+          python -m pip install --quiet semgrep
+          semgrep scan \
+            --config p/ci \
+            --severity ERROR \
+            --error \
+            --exclude node_modules --exclude .git --exclude dist \
+            --sarif --output semgrep.sarif
+
+      - name: 上传扫描结果
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: semgrep-sarif
+          path: semgrep.sarif
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------ 清单证据层
+  checklist:
+    name: gate-checklist
+    runs-on: ubuntu-latest
+    needs: [inspect, deterministic]
+    if: always() && github.event_name == 'pull_request' && needs.inspect.outputs.has_req == 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - name: 收集改动文件
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > changed-files.txt || true
+          echo "共 $(wc -l < changed-files.txt) 个文件"
+
+      - name: 逐条核验需求
+        env:
+          PR_BODY: ${{ github.event.pull_request.body }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          REQ="${{ needs.inspect.outputs.req_path }}"
+          if [ -z "$REQ" ]; then REQ=guardrails/requirements/current.json; fi
+          node scripts/verify-requirements.mjs \
+            --requirements "$REQ" \
+            --changed changed-files.txt \
+            --out gate-report.json \
+            --md gate-report.md \
+            --strict
+
+      - name: 在 PR 里贴出核验报告
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f gate-report.md ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file gate-report.md || true
+          fi
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: gate-report
+          path: gate-report.json
+          if-no-files-found: ignore
+
+  # ------------------------------------------------------------ AI 评审层
+  ai-review:
+    name: gate-ai-review
+    runs-on: ubuntu-latest
+    needs: [inspect, checklist]
+    if: always() && github.event_name == 'pull_request' && needs.inspect.outputs.has_req == 'true'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gate-report
+          path: .
+
+      - name: 生成待审 diff
+        run: |
+          git diff "origin/${{ github.base_ref }}...HEAD" > pr.diff || true
+          echo "diff 行数：$(wc -l < pr.diff)"
+
+      - name: 独立模型逐条评审
+        env:
+          AI_JUDGE_API_KEY: ${{ secrets.AI_JUDGE_API_KEY }}
+          AI_JUDGE_BASE_URL: ${{ vars.AI_JUDGE_BASE_URL || 'https://api.deepseek.com/v1' }}
+          AI_JUDGE_MODEL: ${{ vars.AI_JUDGE_MODEL || 'deepseek-chat' }}
+          AI_JUDGE_API_KEY_2: ${{ secrets.AI_JUDGE_API_KEY_2 }}
+          AI_JUDGE_BASE_URL_2: ${{ vars.AI_JUDGE_BASE_URL_2 }}
+          AI_JUDGE_MODEL_2: ${{ vars.AI_JUDGE_MODEL_2 }}
+        run: |
+          node scripts/ai-judge.mjs \
+            --requirements "${{ needs.inspect.outputs.req_path }}" \
+            --diff pr.diff \
+            --report gate-report.json \
+            --out ai-review.md
+
+      - name: 在 PR 里贴出评审结论
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f ai-review.md ]; then
+            gh pr comment "${{ github.event.pull_request.number }}" --body-file ai-review.md || true
+          fi
+
+  # -------------------------------------------------------------- 阶段门禁
+  stage:
+    name: gate-stage
+    runs-on: ubuntu-latest
+    needs: [inspect, checklist]
+    if: always() && github.event_name == 'pull_request'
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+
+      - uses: actions/download-artifact@v4
+        continue-on-error: true
+        with:
+          name: gate-report
+          path: .
+
+      - name: 检查阶段条件
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          git diff --name-only "origin/${{ github.base_ref }}...HEAD" > /tmp/changed.txt || true
+          CHANGED_FILES=$(cat /tmp/changed.txt | tr '\n' ',')
+          export CHANGED_FILES
+          node scripts/stage-gate.mjs --stages guardrails/stages.json --report gate-report.json
+
+  # -------------------------------------------------------------- 汇总
+  verdict:
+    name: gate-verdict
+    runs-on: ubuntu-latest
+    needs: [inspect, policy-lock, deterministic, checklist, ai-review, stage]
+    if: always()
+    steps:
+      - name: 汇总七层结果
+        env:
+          R_POLICY: ${{ needs.policy-lock.result }}
+          R_DETERMINISTIC: ${{ needs.deterministic.result }}
+          R_CHECKLIST: ${{ needs.checklist.result }}
+          R_AI: ${{ needs.ai-review.result }}
+          R_STAGE: ${{ needs.stage.result }}
+        run: |
+          set -eu
+          FAILED=0
+          printf '| 关卡 | 结果 |\n| --- | --- |\n' >> "$GITHUB_STEP_SUMMARY"
+          for row in \
+            "考卷完整性:$R_POLICY" \
+            "确定性检查:$R_DETERMINISTIC" \
+            "需求清单证据:$R_CHECKLIST" \
+            "AI 独立评审:$R_AI" \
+            "阶段门禁:$R_STAGE"; do
+            NAME=${row%%:*}
+            RESULT=${row##*:}
+            case "$RESULT" in
+              success) ICON="✅" ;;
+              skipped) ICON="⚠️ 跳过" ;;
+              *) ICON="❌"; FAILED=1 ;;
+            esac
+            printf '| %s | %s %s |\n' "$NAME" "$ICON" "$RESULT" >> "$GITHUB_STEP_SUMMARY"
+          done
+          if [ "$FAILED" = "1" ]; then
+            echo "::error::门禁未通过，不能合并"
+            exit 1
+          fi
+          echo "::notice::门禁全部通过（跳过的关卡会在上表标注）"

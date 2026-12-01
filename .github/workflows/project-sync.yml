@@ -1,0 +1,64 @@
+# 把阶段标签同步成 GitHub Projects 看板上的 Stage 字段
+#
+# 需要仓库 Variables：
+#   PROJECT_OWNER        你的账号或组织名
+#   PROJECT_NUMBER       Projects 看板编号
+#   PROJECT_STAGE_FIELD  看板里那个单选字段的名字，默认 Stage
+# 缺变量时会安全跳过，不会让 PR 变红。
+
+name: Sync Stage To Projects
+
+on:
+  pull_request:
+    types: [opened, labeled, unlabeled, reopened]
+
+permissions:
+  contents: read
+  issues: write
+  pull-requests: read
+
+jobs:
+  sync:
+    name: projects-sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: 读取阶段标签对应的看板列
+        id: stage
+        env:
+          LABELS: ${{ join(github.event.pull_request.labels.*.name, ',') }}
+        run: |
+          STAGE=""
+          for LABEL in $(echo "$LABELS" | tr ',' ' '); do
+            case "$LABEL" in
+              stage:spec)     STAGE="规格" ;;
+              stage:design)   STAGE="设计" ;;
+              stage:dev)      STAGE="实现" ;;
+              stage:review)   STAGE="评审" ;;
+              stage:regress)  STAGE="回归" ;;
+              stage:release)  STAGE="发布" ;;
+              stage:observe)  STAGE="观察" ;;
+            esac
+            [ -n "$STAGE" ] && break
+          done
+          echo "stage=$STAGE" >> "$GITHUB_OUTPUT"
+          echo "当前阶段：${STAGE:-未标记}"
+
+      - uses: actions/setup-node@v4
+        if: steps.stage.outputs.stage != ''
+        with:
+          node-version: '20'
+
+      - name: 同步到 Projects
+        if: steps.stage.outputs.stage != ''
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PROJECT_OWNER: ${{ vars.PROJECT_OWNER }}
+          PROJECT_NUMBER: ${{ vars.PROJECT_NUMBER }}
+          PROJECT_STAGE_FIELD: ${{ vars.PROJECT_STAGE_FIELD || 'Stage' }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: node scripts/project-sync.mjs --stage "${{ steps.stage.outputs.stage }}"
+
+      - name: 完成
+        run: echo "看板同步流程结束"
