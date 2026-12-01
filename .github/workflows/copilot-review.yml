@@ -1,4 +1,4 @@
-# 自动請求 GitHub Copilot 做代码评审
+# 自动请求 GitHub Copilot 做代码评审
 #
 # 前提（二选一即可）：
 #   A. 已开通 Copilot，并在仓库 Settings → Copilot → Code review 打开

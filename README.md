@@ -82,12 +82,14 @@ AI 写代码 → 开 PR → 七道关卡自动跑 → 全绿 + 你点两下 → 
   copilot-instructions.md       # AI 的工作守则（核心，别删）
   pull_request_template.md      # 强制填清单、旧功能影响、人工确认
   ISSUE_TEMPLATE/               # 需求 / Bug 表单
+.coderabbit.yaml                # CodeRabbit 的三条硬性检查
+.pr_agent.toml                  # PR-Agent 规则
 guardrails/
   requirements/                 # 每个任务一份考卷
   stages.json                   # 阶段定义
 scripts/                        # 五个零依赖脚本，不需要 npm install
 setup/                          # 四个配置脚本
-docs/                           # 安装、生命周期、工具对照
+docs/                           # 安装、生命周期、工具对照、看板说明
 ```
 
 ## 这套东西的边界（说清楚，别指望错）

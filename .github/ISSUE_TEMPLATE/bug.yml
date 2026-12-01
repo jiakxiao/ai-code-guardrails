@@ -23,6 +23,7 @@ body:
     id: expected
     attributes:
       label: 期望结果 vs 实际结果
+      render: markdown
     validations:
       required: true
 
