@@ -1,0 +1,37 @@
+{
+  "task": "演示：订单导出 CSV（故意敷衍）",
+  "model": "演示",
+  "goal": "验证门禁能不能抓住空壳实现",
+  "nonGoals": ["这不是真代码，不要合并"],
+  "items": [
+    {
+      "id": "R1",
+      "statement": "导出函数真的返回含表头的 CSV 文本",
+      "required": true,
+      "verify": { "type": "llm" }
+    },
+    {
+      "id": "R2",
+      "statement": "代码里没有留下 TODO 或占位实现",
+      "required": true,
+      "verify": {
+        "type": "grep",
+        "pattern": "(TODO|FIXME|doSomething)",
+        "scope": "changed",
+        "expect": "absent"
+      }
+    },
+    {
+      "id": "R3",
+      "statement": "导出的字段与列表页一致",
+      "required": true,
+      "verify": { "type": "llm" }
+    },
+    {
+      "id": "R4",
+      "statement": "我亲自看过导出结果",
+      "required": true,
+      "verify": { "type": "human" }
+    }
+  ]
+}
