@@ -1,7 +1,7 @@
 name: 失败诊断
 
-# 只要 Quality Gate 变红，这个 workflow 自动把"到底哪一步炸了、原始报错是什么"
-# 贴成一条 PR 评论，方便你直接复制给豆包去修。
+# 只要 Quality Gate 变红，就把"到底哪一关红、原始报错是什么"贴成一条 PR 评论。
+# 按关卡分开截取，避免一大片日志把关键报错冲掉。
 
 on:
   workflow_run:
@@ -45,17 +45,39 @@ jobs:
           } > summary.md
           cat summary.md >> "$GITHUB_STEP_SUMMARY"
 
-      - name: 抓取失败步骤的真实日志
+      - name: 抓失败日志并按关卡整理
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
           gh run view "$RUN_ID" --repo "$GH_REPO" --log-failed > raw.log 2> view.err || true
-          sed -e 's/\x1b\[[0-9;]*m//g' raw.log > failed.log
-          echo "日志行数：$(wc -l < failed.log)"
-          if [ ! -s failed.log ]; then
-            echo "拉日志失败或为空："; tail -3 view.err || true
-          fi
+          sed -e 's/\x1b\[[0-9;]*m//g' raw.log > clean.log
+          : > digest.md
+          while IFS='|' read -r n c; do
+            [ "$c" = "success" ] && continue
+            [ "$c" = "skipped" ] && continue
+            grep -a "^${n}" clean.log > job.log || true
+            [ -s job.log ] || continue
+            # 去掉"关卡名+步骤名+时间戳"前缀，只留正文
+            sed -E 's/^[^\t]*\t[^\t]*\t[0-9T:.Z-]*//' job.log > body.log
+            {
+              echo "<details><summary>⚫ $n 的报错</summary>"
+              echo
+              echo '~~~text'
+              head -30 body.log
+              if [ "$(wc -l < body.log)" -gt 60 ]; then
+                echo "…（中间省略）…"
+                tail -30 body.log
+              else
+                tail -n +31 body.log | head -30
+              fi
+              echo '~~~'
+              echo
+              echo '</details>'
+              echo
+            } >> digest.md
+          done < jobs.txt
+          echo "digest 行数：$(wc -l < digest.md)"
 
       - name: 贴到 PR 评论里
         env:
@@ -71,18 +93,18 @@ jobs:
           {
             echo "## 门禁没过的真实原因（自动贴出）"
             echo
+            echo "当前 PR：https://github.com/$GH_REPO/pull/$PR"
+            echo
             cat summary.md
             echo
-            if [ -s failed.log ]; then
-              echo "下面是最关键的一段报错，**可以直接复制给豆包**："
+            if [ -s digest.md ]; then
+              echo "下面是各关卡的报错，**可以整段复制给豆包**："
               echo
-              echo '~~~text'
-              tail -c 5000 failed.log
-              echo '~~~'
+              cat digest.md
             else
-              echo "这次没抓到日志文本，请点开 Actions 的红色步骤看（或直接问豆包怎么修）。"
+              echo "这次没抓到日志文本，请点开 Actions 的红色步骤看。"
             fi
             echo
-            echo "> 看不懂不用管，把这段原样贴给豆包，附一句：按这个报错改，不许删检查、不许改清单来绕过。"
+            echo "> 看不懂不用管，把上面这段原样贴给豆包，附一句：按这个报错改，不许删检查、不许改清单来绕过。"
           } > body.md
           gh pr comment "$PR" --body-file body.md --repo "$GH_REPO"
