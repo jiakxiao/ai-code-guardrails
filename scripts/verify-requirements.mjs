@@ -52,17 +52,22 @@ function clip(text, limit = MAX_EVIDENCE) {
 }
 
 function readChangedFiles() {
+  let list = [];
   if (args.changed && fs.existsSync(path.resolve(ROOT, args.changed))) {
-    return fs
+    list = fs
       .readFileSync(path.resolve(ROOT, args.changed), 'utf8')
       .split('\n')
       .map((line) => line.trim())
       .filter(Boolean);
+  } else {
+    list = String(process.env.CHANGED_FILES ?? '')
+      .split(/[\n,]/)
+      .map((line) => line.trim())
+      .filter(Boolean);
   }
-  return String(process.env.CHANGED_FILES ?? '')
-    .split(/[\n,]/)
-    .map((line) => line.trim())
-    .filter(Boolean);
+  // 需求清单本身是"考卷"，不是"答案"：
+  // 否则一条 "不许出现 TODO" 的规则会因为把 pattern 写在自己身上而永远判红。
+  return list.filter((file) => !file.replace(/^\.\//, '').startsWith('guardrails/'));
 }
 
 function walk(dir, acc = [], depth = 0) {

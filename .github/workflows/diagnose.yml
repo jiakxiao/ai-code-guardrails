@@ -2,7 +2,6 @@ name: 失败诊断
 
 # 只要 Quality Gate 变红，这个 workflow 自动把"到底哪一步炸了、原始报错是什么"
 # 贴成一条 PR 评论，方便你直接复制给豆包去修。
-# 目的：让你永远不需要打开 Actions 页面读日志。
 
 on:
   workflow_run:
@@ -14,6 +13,9 @@ permissions:
   contents: read
   pull-requests: write
 
+env:
+  GH_REPO: ${{ github.repository }}
+
 jobs:
   explain:
     name: explain-failure
@@ -24,10 +26,9 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          REPO: ${{ github.repository }}
         run: |
           set -eu
-          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+          gh api "repos/$GH_REPO/actions/runs/$RUN_ID/jobs" \
             --jq '.jobs[] | "\(.name)|\(.conclusion)"' > jobs.txt
           {
             echo "### 这次红在哪"
@@ -49,18 +50,20 @@ jobs:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
         run: |
-          gh run view "$RUN_ID" --log-failed > raw.log 2>/dev/null || true
+          gh run view "$RUN_ID" --repo "$GH_REPO" --log-failed > raw.log 2> view.err || true
           sed -e 's/\x1b\[[0-9;]*m//g' raw.log > failed.log
           echo "日志行数：$(wc -l < failed.log)"
+          if [ ! -s failed.log ]; then
+            echo "拉日志失败或为空："; tail -3 view.err || true
+          fi
 
       - name: 贴到 PR 评论里
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           RUN_ID: ${{ github.event.workflow_run.id }}
-          REPO: ${{ github.repository }}
         run: |
           set -eu
-          PR=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.pull_requests[0].number // empty')
+          PR=$(gh api "repos/$GH_REPO/actions/runs/$RUN_ID" --jq '.pull_requests[0].number // empty')
           if [ -z "$PR" ]; then
             echo "这次运行不是 PR 触发的，不贴评论"
             exit 0
@@ -70,12 +73,16 @@ jobs:
             echo
             cat summary.md
             echo
-            echo "下面是最关键的一段报错，**可以直接复制给豆包**："
+            if [ -s failed.log ]; then
+              echo "下面是最关键的一段报错，**可以直接复制给豆包**："
+              echo
+              echo '~~~text'
+              tail -c 5000 failed.log
+              echo '~~~'
+            else
+              echo "这次没抓到日志文本，请点开 Actions 的红色步骤看（或直接问豆包怎么修）。"
+            fi
             echo
-            echo '~~~text'
-            tail -c 6000 failed.log
-            echo '~~~'
-            echo
-            echo "> 看不懂不用管，把上面这段原样贴给豆包，附一句：按这个报错改，不许删检查、不许改清单来绕过。"
+            echo "> 看不懂不用管，把这段原样贴给豆包，附一句：按这个报错改，不许删检查、不许改清单来绕过。"
           } > body.md
-          gh pr comment "$PR" --body-file body.md --repo "$REPO"
+          gh pr comment "$PR" --body-file body.md --repo "$GH_REPO"
