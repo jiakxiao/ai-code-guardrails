@@ -1,0 +1,81 @@
+name: 失败诊断
+
+# 只要 Quality Gate 变红，这个 workflow 自动把"到底哪一步炸了、原始报错是什么"
+# 贴成一条 PR 评论，方便你直接复制给豆包去修。
+# 目的：让你永远不需要打开 Actions 页面读日志。
+
+on:
+  workflow_run:
+    workflows: ["Quality Gate"]
+    types: [completed]
+
+permissions:
+  actions: read
+  contents: read
+  pull-requests: write
+
+jobs:
+  explain:
+    name: explain-failure
+    if: github.event.workflow_run.conclusion == 'failure'
+    runs-on: ubuntu-latest
+    steps:
+      - name: 汇总哪几关红了
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          gh api "repos/$REPO/actions/runs/$RUN_ID/jobs" \
+            --jq '.jobs[] | "\(.name)|\(.conclusion)"' > jobs.txt
+          {
+            echo "### 这次红在哪"
+            echo
+            echo "| 关卡 | 结果 |"
+            echo "| --- | --- |"
+            while IFS='|' read -r n c; do
+              case "$c" in
+                success) echo "| $n | 通过 |" ;;
+                skipped) echo "| $n | 跳过 |" ;;
+                *)       echo "| $n | 失败 |" ;;
+              esac
+            done < jobs.txt
+          } > summary.md
+          cat summary.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: 抓取失败步骤的真实日志
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+        run: |
+          gh run view "$RUN_ID" --log-failed > raw.log 2>/dev/null || true
+          sed -e 's/\x1b\[[0-9;]*m//g' raw.log > failed.log
+          echo "日志行数：$(wc -l < failed.log)"
+
+      - name: 贴到 PR 评论里
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          RUN_ID: ${{ github.event.workflow_run.id }}
+          REPO: ${{ github.repository }}
+        run: |
+          set -eu
+          PR=$(gh api "repos/$REPO/actions/runs/$RUN_ID" --jq '.pull_requests[0].number // empty')
+          if [ -z "$PR" ]; then
+            echo "这次运行不是 PR 触发的，不贴评论"
+            exit 0
+          fi
+          {
+            echo "## 门禁没过的真实原因（自动贴出）"
+            echo
+            cat summary.md
+            echo
+            echo "下面是最关键的一段报错，**可以直接复制给豆包**："
+            echo
+            echo '~~~text'
+            tail -c 6000 failed.log
+            echo '~~~'
+            echo
+            echo "> 看不懂不用管，把上面这段原样贴给豆包，附一句：按这个报错改，不许删检查、不许改清单来绕过。"
+          } > body.md
+          gh pr comment "$PR" --body-file body.md --repo "$REPO"
